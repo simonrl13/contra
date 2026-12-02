@@ -158,7 +158,8 @@ Layers: Controller → Service → Repository (Spring Data JPA) → PostgreSQL. 
 
 ## Stage 1: Setup
 
-**Built:** a Maven project (Spring Boot 4.1.3, Java 21) with the Maven wrapper; DB configuration only
+**Built:** a Maven project (Spring Boot 4.1.3 at the time, now 4.2.0 after the Dependabot bump of
+2026-11-25; Java 21) with the Maven wrapper; DB configuration only
 from environment variables; Flyway with `ddl-auto: validate`; a `@RestControllerAdvice` that returns
 ProblemDetail; PostgreSQL 16 in docker-compose; and one Testcontainers test that boots the whole app
 against a real Postgres 16.
@@ -876,8 +877,9 @@ then shuts down gracefully. With the shell form, `sh` would be PID 1 and might n
 - **"The image is 590 MB."** True. The options are JRE Alpine (~200 MB), distroless, or jlink a custom
   runtime. Each saves pull time and attack surface but costs debuggability. This is listed as a possible
   improvement, not done.
-- **"Is the CI workflow tested?"** Not yet. Honest answer: it's written to the documented action inputs,
-  and the same commands run locally, but the first real run happens on the first push.
+- **"Is the CI workflow tested?"** Yes, on GitHub. Every run since the first push (2026-11-25, `ce073d3`)
+  has passed, on pushes to `main` and on pull requests (checked with `gh run list` on 2026-12-02). What it
+  doesn't do yet is block a merge: `main` has no branch protection requiring the check.
 
 ### Spring Boot 4 vs 3.x (seen in this stage)
 | | Boot 3.x | Boot 4.x |

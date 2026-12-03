@@ -1,9 +1,13 @@
 # Deploying contra-api to AWS: the plan
 
-**Status: prepared, not deployed.** No AWS resource has been created, and no AWS account or credentials
-were used to write this. Everything here is a plan plus templates that pass `cfn-lint` 1.61 (offline
-validation against the CloudFormation schema). They have **not** been run against AWS, so expect to
-fix small things on the first real deploy.
+**Status: deployed once and torn down (2026-12-03, us-east-2).** The budget and app stacks were created
+from these templates, smoke-tested over HTTP, and the app stack was deleted the same day. What was
+observed, including the problems hit on the way, is in [deploy-notes.md](deploy-notes.md). The plan
+below was written first (2026-11-24) and is kept as written, apart from the region and status notes.
+
+**Region:** this account can only use **us-east-2** (an Organization service control policy denies the
+services used here in other regions), so the deploy used `--region us-east-2`. The templates don't
+hard-code a region, and the prices in section 3 were the same in us-east-2 on 2026-12-03.
 
 Files:
 | File | What it creates |
@@ -119,6 +123,8 @@ The connection pool uses `contra_app`.
 ## 5. Deployment steps (for when you do it)
 Prerequisites: an AWS account with MFA on root, an IAM Identity Center user, AWS CLI v2,
 `aws configure sso`, and Docker. All commands assume `--region us-east-1` (or `AWS_REGION` set).
+(The actual deploy used `aws login` for short-lived CLI credentials and `--region us-east-2`; see
+deploy-notes.md, which also has the workaround for `docker login` to ECR on Windows.)
 
 1. **Budget first**
    ```bash
@@ -197,6 +203,6 @@ then delete it too.
   CA bundle in the image.
 - **Not highly available**: one task, Single-AZ database. **No WAF, no rate limiting, no authentication**
   (see SECURITY.md).
-- **Not run against AWS yet.** `cfn-lint` checks the schema and common mistakes, not whether the stack
-  actually comes up. One example: the deploy role's `iam:PassRole` resource assumes CloudFormation names
-  the execution role `<stack>-TaskExecutionRole-<suffix>`. Check this on the first deploy.
+- **Run against AWS once (2026-12-03).** The budget and app stacks came up without template changes,
+  and CloudFormation named the execution role `<stack>-TaskExecutionRole-<suffix>`, as the deploy role's
+  `iam:PassRole` resource assumes. The GitHub OIDC stack and the deploy workflow were **not** run.

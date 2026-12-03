@@ -61,11 +61,13 @@ and reviews everything afterwards. The job is to make that review easy and compl
 8. Stage 7 (AWS): updated 2026-12-03, the owner asked for one deploy, torn down the same day. Claude
    stops and shows each step that creates or deletes AWS resources before running it. CLI auth is
    `aws login` (short-lived) only: never create IAM users or access keys, never ask for credentials.
-   Always pass `--region us-east-1` (the local default region differs). No account IDs in the repo.
+   Always pass `--region us-east-2`: an Organization SCP denies the services we use in every other
+   region tried (us-east-1 included). No account IDs, IPs or ALB hostnames in the repo.
 
 ## Stages
 Done through Stage 6 (Docker: multi-stage, non-root; compose: app + postgres with health checks;
-CI: `.github/workflows/ci.yml`; Dependabot; Actuator `health` only). Stage 7 is prepared: `docs/aws.md` and `infra/` (CloudFormation, checked with cfn-lint).
-Stage 7a (least-privilege DB user) comes before the first deploy.
+CI: `.github/workflows/ci.yml`; Dependabot; Actuator `health` only). Stage 7: `docs/aws.md` and `infra/` (CloudFormation, checked with cfn-lint); Stage 7a added the
+least-privilege DB user. Deployed once to us-east-2 on 2026-12-03 and torn down the same day
+(`docs/deploy-notes.md`). The `contra-api-budget` stack (US$5) is kept until an invoice shows $0.
 
-1. Setup  2. Account  3. Transfer + ledger  4. Idempotency  5. Concurrency  6. Docker + CI + docs  7. AWS (plan only)
+1. Setup  2. Account  3. Transfer + ledger  4. Idempotency  5. Concurrency  6. Docker + CI + docs  7. AWS (deployed once, torn down)

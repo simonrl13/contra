@@ -1154,3 +1154,67 @@ transaction, because in PostgreSQL one failed statement aborts the whole transac
    app. Fix: a one-off migration task (same image, Flyway only) that gets the master secret, and the
    service task without it and with Flyway disabled. Further: IAM database authentication, so the app has
    no password at all.</details>
+
+---
+
+## Stage 7b: the one-time AWS deploy (2026-12-03)
+
+### What we did
+Deployed `main` (`0cbcf38`) with the CloudFormation templates, smoke-tested it over HTTP, and deleted the
+app stack 1 h 17 min after creating it. Full record, with every status code: `docs/deploy-notes.md`.
+
+Observed: RDS PostgreSQL 16.15 (db.t4g.micro, private, encrypted) came up; Flyway applied V1-V4 and the
+`afterMigrate` callback; the app started in 39.3 s on 0.5 vCPU; the ALB marked it healthy. Over HTTP:
+two accounts, a transfer (201), the same Idempotency-Key retried (same transfer id, no second debit),
+the same key with another amount (422 `IDEMPOTENCY_KEY_REUSED`), insufficient funds (422
+`INSUFFICIENT_FUNDS`, `application/problem+json`), no key (400), balances 70/30 matching the ledger.
+After the teardown, read-only checks found nothing left except the budget stack kept on purpose.
+
+### Thought process
+**Region.** The plan said us-east-1. A read-only call there (`cloudformation:ListStacks`) failed with
+an explicit deny from an Organization **service control policy**. Probing a few regions with
+read-only calls showed only us-east-2 allowed. An SCP beats any IAM permission, even full access, so
+the choice was: ask the Organization admin to change it, or deploy where it's allowed. The templates use
+`!GetAZs` and `AWS::Region`, so us-east-2 needed no change, and the Price List API showed the same prices.
+Lesson: check permissions with a harmless read before planning around a region.
+
+**Price check from the API, not the calculator page.** The AWS Pricing Calculator is built on the
+Price List API (`aws pricing get-products`), which is scriptable and read-only. Same numbers, and they
+can be pasted into the notes with their source.
+
+**0.5 vCPU, not the smallest 0.25.** The smallest Fargate size would have saved about 4 cents. The app
+took 39 s to start on 0.5 vCPU; on a quarter of a vCPU it would likely have come close to the 60 s
+health-check grace period, and a failed rollout costs more time than it saves.
+
+**Teardown proved by listing, not assumed.** "delete-stack succeeded" isn't evidence that billing
+stopped. The checks list every billable type the stack could leave behind. The first run found an
+automated RDS snapshot that RDS removed on its own a few minutes later; the second run was empty.
+
+### What an interviewer would challenge
+- **"How do you know it was the least-privilege user in RDS?"** Honest answer: in AWS I didn't see it
+  from inside the database (private subnets, no bastion). The task definition maps `DB_USERNAME` to the
+  app secret and the pool started; locally, `pg_stat_activity` showed `contra_app`. To prove it in AWS:
+  log `SELECT current_user` at startup, or use ECS Exec.
+- **"HTTP to the ALB?"** Yes, restricted to one /32 for a one-hour demo with fake data. Real setup: ACM
+  certificate and a 443 listener.
+- **"You pushed from a laptop. Is that a release process?"** No. The OIDC role and the GitHub deploy
+  workflow exist in `infra/` but weren't run. A laptop push is fine for a first manual deploy, not for
+  production: the image should come from the CI build of a reviewed commit.
+
+### Practice questions
+1. What is a service control policy, and why couldn't full-access credentials override it?
+   <details><summary>Answer</summary>An SCP is an AWS Organizations policy attached to an account or OU.
+   It sets the *maximum* permissions for every principal in the account, including admins. AWS evaluates
+   it before IAM: an explicit deny in an SCP can't be overridden by any IAM allow. Only the Organization's
+   management account can change it.</details>
+2. After `delete-stack`, what would you check, and why isn't Cost Explorer enough on the same day?
+   <details><summary>Answer</summary>List each billable resource type the stack could leave behind (RDS
+   instances and snapshots, load balancers, ECS, ECR, log groups, secrets including those pending
+   deletion, VPC network interfaces, Elastic IPs, NAT gateways, volumes). Cost Explorer lags up to about
+   24 hours, so on the same day it showed $0.00 even though about an hour of resources had run.</details>
+3. Why was `docker login` to ECR failing on Windows, and how did you work around it safely?
+   <details><summary>Answer</summary>The Windows credential helper rejected the long ECR token ("The stub
+   received bad data"). Using a temporary `DOCKER_CONFIG` folder whose `config.json` already lists the
+   registry under `auths` makes Docker store the token in that file instead. The token lasts 12 hours,
+   so the folder was deleted right after the push. The `amazon-ecr-credential-helper` is the cleaner
+   long-term fix.</details>

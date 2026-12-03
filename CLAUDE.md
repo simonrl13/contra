@@ -31,6 +31,10 @@ Learning matters more than speed.
   `TransferRejectedException(Reason)` → 422 with a `reason` property.
 - Migrations so far: V1 accounts, V2 ledger_entries, V3 transfers (+ FK ledger_entries.transfer_id),
   V4 idempotency_key (unique) + request_hash on transfers.
+- Two DB users: Flyway runs as the schema owner (`DB_MIGRATION_USERNAME/PASSWORD`); the connection pool
+  uses `DB_USERNAME/PASSWORD` (`contra_app`), DML only. `db/migration/afterMigrate.sql` creates that role
+  and resets its grants on every start: a new table needs a grant line there. Never write a Flyway
+  placeholder inside a SQL comment or right after a `$`.
 - Transfers lock both accounts with `AccountRepository.findByIdForUpdate`, smaller UUID first, and look up
   the Idempotency-Key only after locking. 409: `ConflictException` or any `ConcurrencyFailureException`.
 - Entities reference other aggregates by id (UUID), not `@ManyToOne`.
@@ -54,10 +58,14 @@ and reviews everything afterwards. The job is to make that review easy and compl
 5. Only claim what a test or a run has verified. Never call anything "production-ready".
 6. No secrets in code or commits. Simple, readable code.
 7. Note Spring Boot 4 vs 3.x API differences as they come up (interviewers may know 3.x better).
-8. Stage 7 (AWS) is preparation only: docs and config, no AWS resources created, no credentials asked for.
+8. Stage 7 (AWS): updated 2026-12-03, the owner asked for one deploy, torn down the same day. Claude
+   stops and shows each step that creates or deletes AWS resources before running it. CLI auth is
+   `aws login` (short-lived) only: never create IAM users or access keys, never ask for credentials.
+   Always pass `--region us-east-1` (the local default region differs). No account IDs in the repo.
 
 ## Stages
 Done through Stage 6 (Docker: multi-stage, non-root; compose: app + postgres with health checks;
-CI: `.github/workflows/ci.yml`; Dependabot; Actuator `health` only). Stage 7 is prepared, not deployed: `docs/aws.md` and `infra/` (CloudFormation, checked with cfn-lint).
+CI: `.github/workflows/ci.yml`; Dependabot; Actuator `health` only). Stage 7 is prepared: `docs/aws.md` and `infra/` (CloudFormation, checked with cfn-lint).
+Stage 7a (least-privilege DB user) comes before the first deploy.
 
 1. Setup  2. Account  3. Transfer + ledger  4. Idempotency  5. Concurrency  6. Docker + CI + docs  7. AWS (plan only)

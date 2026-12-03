@@ -15,7 +15,8 @@ import org.springframework.core.env.Environment;
  */
 public class MissingDatabaseConfigFailureAnalyzer implements FailureAnalyzer, Ordered {
 
-	static final List<String> REQUIRED_VARIABLES = List.of("DB_URL", "DB_USERNAME", "DB_PASSWORD");
+	static final List<String> REQUIRED_VARIABLES = List.of("DB_URL", "DB_USERNAME", "DB_PASSWORD",
+			"DB_MIGRATION_USERNAME", "DB_MIGRATION_PASSWORD");
 
 	private final Environment environment;
 

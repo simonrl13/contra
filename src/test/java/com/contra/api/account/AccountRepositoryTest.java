@@ -15,6 +15,8 @@ import com.contra.api.transfer.TransferRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
+import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabase;
+import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabase.Replace;
 import org.springframework.boot.jpa.test.autoconfigure.TestEntityManager;
 import org.springframework.context.annotation.Import;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -29,8 +31,12 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /**
  * JPA slice against real PostgreSQL 16 with the Flyway schema: entity mapping, the repository query
  * and the database constraints. Each test runs in a transaction that is rolled back afterwards.
+ *
+ * replace = NONE: use the Testcontainers database from TestcontainersConfiguration, not an embedded one.
+ * (With @ServiceConnection Boot detected that by itself; with plain dynamic properties it doesn't.)
  */
 @DataJpaTest
+@AutoConfigureTestDatabase(replace = Replace.NONE)
 @Import(TestcontainersConfiguration.class)
 class AccountRepositoryTest {
 

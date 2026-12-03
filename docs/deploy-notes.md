@@ -107,5 +107,5 @@ it on its own about 3.5 minutes after the stack was deleted; the second run was 
 
 **Billing:** Cost Explorer (`aws ce get-cost-and-usage`, December so far) showed **$0.00** right after
 the teardown. That is the billing delay, not proof of no charge: costs appear up to about 24 hours
-later. To do: check Cost Explorer or the Billing console on 2026-12-04, and delete the budget stack once
-an invoice confirms nothing is left.
+later. To do: check Cost Explorer on 2026-12-04, then delete the budget stack after the December
+invoice (early January).

@@ -22,7 +22,10 @@ Learning matters more than speed.
   same key + different payload returns 422.
 - Locks are taken in a consistent order (smaller UUID first) to avoid deadlocks.
 - Errors: `ProblemDetail` via `common/GlobalExceptionHandler`. 400 bad input, 404 not found,
-  409 concurrency conflict, 422 business rule broken.
+  409 concurrency conflict, 422 business rule broken. Body fields are a contract: `title`, `status`,
+  `detail`, `instance` (+ `reason` on 422, `errors` on validation), no `type` (default `about:blank`).
+  `common/ProblemDetailInstanceAdvice` sets `instance`; `ProblemDetailContractTest` pins the exact keys.
+  Change that test only on purpose, never to make a dependency bump pass.
 
 ## Code conventions
 - Package by feature: `account`, `ledger`, `transfer`, `common`. Controller → Service → Repository.
@@ -44,6 +47,10 @@ Learning matters more than speed.
 - Clear names, small methods, no clever tricks: code the owner could rewrite live under time pressure.
 - Keep it simple: no hexagonal architecture, no microservices.
 - No secrets in code or commits. Config comes from environment variables; `.env` is git-ignored.
+- Git hooks: after cloning, run `git config core.hooksPath .githooks` once; `.githooks/pre-commit` runs
+  gitleaks on staged changes and fails closed if gitleaks is missing. Before committing, check
+  `git config core.hooksPath` is `.githooks`; never commit with `--no-verify`. CI's `secrets-scan` job
+  scans the full history as the backstop. Hook scripts keep LF endings (`.gitattributes`).
 
 ## Working rules (strict)
 Updated 2026-11-24: the owner now lets Claude write all the code (AI tools are allowed in the interview)

@@ -963,7 +963,8 @@ doc lists the checks to prove it.
   Resource: !GetAtt Database.MasterUserSecret.SecretArn
 ```
 The execution role can read exactly one secret. With `Resource: "*"` (what many tutorials show), a
-compromised task definition could read every secret in the account.
+compromised task definition could read every secret in the account. (Since Stage 7a: exactly two
+secrets, the master user's and the app user's. Same idea.)
 ```yaml
 "token.actions.githubusercontent.com:sub": !Sub "repo:${GitHubRepository}:environment:aws"
 ```
@@ -1022,3 +1023,134 @@ definition with an admin role and run code as admin: privilege escalation throug
    emptied on delete, no Elastic IPs). Then I list the billable resource types (RDS instances and manual
    snapshots, load balancers, addresses, secrets, ECR repositories), all expected empty. The next day I
    check Cost Explorer, and I keep the budget alert until a full billing period shows nothing.</details>
+
+---
+
+## Stage 7a: least-privilege database user (before the first AWS deploy)
+
+### What we built
+Two database users instead of one. Flyway connects as the schema owner (`DB_MIGRATION_USERNAME`,
+the RDS master user in AWS, the container superuser locally). The app's connection pool connects as
+`contra_app` (`DB_USERNAME`), which owns nothing and has only:
+
+| Table | Granted | Why |
+|---|---|---|
+| `accounts` | `SELECT, INSERT, UPDATE` | balances change; `SELECT ... FOR NO KEY UPDATE` also needs `UPDATE` |
+| `transfers`, `ledger_entries` | `SELECT, INSERT` | append-only: the app can't rewrite or delete history |
+| `flyway_schema_history`, schema | nothing | no DDL, no reading the migration history |
+
+A Flyway callback, `db/migration/afterMigrate.sql`, runs after every migrate as the owner. It creates the
+role if it's missing, sets its password from the configuration, revokes every table privilege and grants
+back exactly the list above. In AWS a second Secrets Manager secret (`AppDatabaseSecret`, generated, never
+in the template) holds the app user's password; the task gets both secrets.
+
+Verified: all 73 tests pass, and every integration test now runs as `contra_app`, so the app works with
+DML only. `DatabasePrivilegesTest` (6 tests) proves the role can't do anything else. Both directions were
+mutation-checked: granting `DELETE` on the ledger fails 2 privilege tests, and removing `UPDATE` on
+`accounts` fails the transfer tests (`permission denied for table accounts` on the row lock).
+`cfn-lint` 1.61 is clean.
+
+### Thought process
+**Who creates the app role?**
+- *A DBA or a manual script*: common at banks, but in AWS the database is in private subnets with no
+  bastion, so "run this SQL once" has nowhere to run.
+- *A versioned migration (V5)*: runs once, so a changed password (new secret) would never reach the
+  database, and a new table in V6 would need its own grant statement somewhere else anyway.
+- *Flyway `afterMigrate` callback* (chosen): runs on every start, is idempotent, and re-applies the
+  password and the grants from one file. "Revoke all, then grant" means the file is the full truth:
+  delete a grant line and the privilege is gone on the next start.
+- Trade-off: role management lives in the application repository. At a bank, a platform team might own it.
+
+**Same process or a separate migration step?** The cleanest setup runs Flyway as a separate one-off task
+that alone gets the owner credentials. Chosen for now: Flyway stays in the app (`spring.flyway.user`), so
+the *connection pool* is least privilege, but the owner secret is still in the container environment.
+It's a small change with no new deployment step, and the gap is written down in docs/aws.md and SECURITY.md.
+
+**Per-table grants, not "DML on everything".** `GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES` is
+easier and common. Per-table grants make the database enforce the append-only ledger, which is a real
+control at a bank: even a bug or an SQL injection in the app can't rewrite history.
+
+**Two surprises found by the tests.**
+1. Password authentication failed for `contra_app`. The script set the password as
+   `$pw$${app_password}$pw$` (dollar-quoting, to survive quotes in the password). Flyway doesn't replace
+   a placeholder that comes right after a `$`, so the role got the literal placeholder text as its
+   password. Fix: an ordinary quoted string, and passwords limited to letters and digits
+   (`ExcludePunctuation: true` in CloudFormation). Also learned: a placeholder written inside a SQL
+   comment is replaced too, so the comments don't mention one.
+2. `@DataJpaTest` replaced the datasource with an embedded database and failed. With `@ServiceConnection`
+   Boot recognised the Testcontainers database by itself; with plain dynamic properties it doesn't. Fix:
+   `@AutoConfigureTestDatabase(replace = Replace.NONE)`.
+
+### Code walkthrough
+`application.yml`: the pool and Flyway get different users, and the callback gets the app user's name
+and password as placeholders, taken from the datasource settings so there is one source of truth:
+```yaml
+flyway:
+  user: ${DB_MIGRATION_USERNAME}
+  password: ${DB_MIGRATION_PASSWORD}
+  placeholders:
+    "[app_user]": ${spring.datasource.username}
+    "[app_password]": ${spring.datasource.password}
+```
+`afterMigrate.sql`: PostgreSQL has no `CREATE ROLE IF NOT EXISTS`, hence the `DO` block. `format('%I')`
+quotes the role name as an identifier and `%L` the password as a literal. Then:
+```sql
+REVOKE ALL ON ALL TABLES IN SCHEMA public FROM contra_app;   -- start from zero
+GRANT SELECT, INSERT, UPDATE ON accounts TO contra_app;
+GRANT SELECT, INSERT ON transfers, ledger_entries TO contra_app;
+```
+On PostgreSQL, Flyway runs a SQL script in one transaction by default (not separately tested here), so other
+sessions shouldn't see the role between the revoke and the grants.
+
+`TestcontainersConfiguration`: no more `@ServiceConnection` (it points Flyway and the pool at the same
+user). A `DynamicPropertyRegistrar` bean sets the pool to `contra_app` with a random password per
+container, and Flyway to the container's superuser.
+
+`DatabasePrivilegesTest`: each forbidden statement must fail with SQLSTATE `42501`
+(insufficient_privilege), checked on the root `SQLException`. Plain `JdbcTemplate`, no test
+transaction, because in PostgreSQL one failed statement aborts the whole transaction.
+
+### What an interviewer would challenge
+- **"The owner password is still in the container. Is that least privilege?"** Only half. The pool can't
+  do DDL, but code running in the process could read the environment. Next step: a separate migration
+  task with the master secret, and the service started with `spring.flyway.enabled=false`.
+- **"Why not IAM database authentication?"** It removes the app password entirely (a 15-minute token from
+  the task role). It needs `GRANT rds_iam`, a task role with `rds-db:connect` and a token-aware
+  DataSource (for example the AWS Advanced JDBC Wrapper). Better, but more moving parts than a one-day
+  demo needs.
+- **"What happens when you add a table in V5?"** The app gets no access until a grant is added to
+  `afterMigrate.sql`. The integration tests fail first, which is the point: access is a decision.
+- **"Can the app still delete an account?"** No `DELETE` grant. Closing accounts would be a status
+  change (an `UPDATE`), not a delete, because ledger entries reference accounts.
+- **"Is the password logged?"** Flyway doesn't log callback SQL at INFO, and PostgreSQL's
+  `log_statement` is off by default on RDS. If someone enabled `log_statement = 'all'`, the `ALTER ROLE`
+  would be logged: one more reason for IAM auth or a separate migration step.
+
+### Spring Boot 4 vs 3.x (seen in this stage)
+| | Boot 3.x | Boot 4.x |
+|---|---|---|
+| `@AutoConfigureTestDatabase` | `org.springframework.boot.test.autoconfigure.jdbc` | `org.springframework.boot.jdbc.test.autoconfigure` (Boot 4 split auto-configuration into per-technology modules) |
+| Flyway auto-configuration | `org.springframework.boot.autoconfigure.flyway` | `org.springframework.boot.flyway.autoconfigure` |
+| `DynamicPropertyRegistrar` bean | Spring Framework 6.2+ (Boot 3.4+) | same, Spring Framework 7 |
+
+### Practice questions
+1. Why does the app role need `UPDATE` on `accounts` even for a transfer that would be rejected?
+   <details><summary>Answer</summary>The service locks both accounts first with
+   `SELECT ... FOR NO KEY UPDATE`, before checking funds. PostgreSQL requires `UPDATE` privilege to take a
+   row lock, even if no row is updated afterwards. Removing the grant made every transfer fail with
+   "permission denied for table accounts" on the lock query.</details>
+2. Why is the role created in `afterMigrate.sql` and not in a `V5__` migration?
+   <details><summary>Answer</summary>A versioned migration runs once. The callback runs on every start,
+   so a new password from the secret reaches the database, and the grants are reset to exactly what the
+   file says. It's idempotent: `DatabasePrivilegesTest` runs `flyway.migrate()` a second time and checks
+   nothing breaks.</details>
+3. How do you test that a user *can't* do something, in PostgreSQL, with Spring?
+   <details><summary>Answer</summary>Run the statement with `JdbcTemplate` outside a transaction and
+   assert the root cause is an `SQLException` with SQLSTATE `42501`. Outside a transaction, because a
+   failed statement aborts the current transaction and every later statement in it would fail for the
+   wrong reason. Check the SQLSTATE, not just "an exception", so a typo in the SQL doesn't pass the test.</details>
+4. What's still not least privilege in this setup, and how would you fix it?
+   <details><summary>Answer</summary>The task receives the master credentials because Flyway runs in the
+   app. Fix: a one-off migration task (same image, Flyway only) that gets the master secret, and the
+   service task without it and with Flyway disabled. Further: IAM database authentication, so the app has
+   no password at all.</details>

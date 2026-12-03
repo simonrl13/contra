@@ -6,8 +6,10 @@ services:
     image: postgres:16-alpine
     environment:
       POSTGRES_DB: contra
-      POSTGRES_USER: ${DB_USERNAME:?set DB_USERNAME in .env}
-      POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
+      # This container's superuser owns the schema and runs the migrations. The app's connection pool
+      # uses DB_USERNAME instead, a DML-only role that Flyway's afterMigrate.sql creates.
+      POSTGRES_USER: ${DB_MIGRATION_USERNAME:?set DB_MIGRATION_USERNAME in .env}
+      POSTGRES_PASSWORD: ${DB_MIGRATION_PASSWORD:?set DB_MIGRATION_PASSWORD in .env}
     ports:
       # Bound to localhost only, so the database isn't reachable from the network.
       - "127.0.0.1:${DB_PORT:-5432}:5432"
@@ -26,6 +28,8 @@ services:
       DB_URL: jdbc:postgresql://postgres:5432/contra
       DB_USERNAME: ${DB_USERNAME:?set DB_USERNAME in .env}
       DB_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
+      DB_MIGRATION_USERNAME: ${DB_MIGRATION_USERNAME:?set DB_MIGRATION_USERNAME in .env}
+      DB_MIGRATION_PASSWORD: ${DB_MIGRATION_PASSWORD:?set DB_MIGRATION_PASSWORD in .env}
     ports:
       - "127.0.0.1:${APP_PORT:-8080}:8080"
     depends_on:

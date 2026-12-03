@@ -9,6 +9,14 @@ spring:
     url: ${DB_URL}
     username: ${DB_USERNAME}
     password: ${DB_PASSWORD}
+  flyway:
+    # Two database users. Flyway connects as the schema owner, which may run DDL. The app's connection
+    # pool (spring.datasource above) uses a role with DML only, which afterMigrate.sql creates and grants.
+    user: ${DB_MIGRATION_USERNAME}
+    password: ${DB_MIGRATION_PASSWORD}
+    placeholders:
+      "[app_user]": ${spring.datasource.username}
+      "[app_password]": ${spring.datasource.password}
   jpa:
     # Flyway owns the schema. Hibernate only checks that entities match it.
     hibernate:

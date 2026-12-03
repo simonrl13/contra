@@ -8,13 +8,19 @@ Open a GitHub issue (no secrets or personal data in it), or contact the maintain
 their GitHub profile for anything sensitive.
 
 ## Secrets
-- No secrets in the code or in git history. The app reads `DB_URL`, `DB_USERNAME` and `DB_PASSWORD`
-  from environment variables only, and `application.yml` has no default values for them.
+- No secrets in the code or in git history. The app reads `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`,
+  `DB_MIGRATION_USERNAME` and `DB_MIGRATION_PASSWORD` from environment variables only, and
+  `application.yml` has no default values for them.
+- Two database users. Flyway migrates as the schema owner. The app's connection pool uses a role that
+  owns nothing and has DML only: it can't change the schema, read the migration history, or update or
+  delete a transfer or ledger entry (`DatabasePrivilegesTest`). Limitation: Flyway runs inside the app,
+  so the owner's credentials are still in the app container's environment. A separate migration task
+  would remove them.
 - Locally they live in `.env`, which is git-ignored. `.env.example` holds placeholders only.
 - Tests use a throwaway Testcontainers database with generated credentials.
-- AWS (planned in docs/aws.md, not deployed): RDS generates the database password and keeps it in
-  Secrets Manager. ECS injects it at task start using the task execution role, which may read only that
-  one secret. The template and task definition hold only the secret's ARN. The app has no task role
+- AWS (docs/aws.md): RDS generates the master password and Secrets Manager generates the app user's
+  password. ECS injects both at task start using the task execution role, which may read only those
+  two secrets. The template and task definition hold only the secret's ARN. The app has no task role
   (no AWS permissions). Deploys use GitHub OIDC with a role limited to one repository and environment,
   so there are no long-lived AWS access keys anywhere.
 

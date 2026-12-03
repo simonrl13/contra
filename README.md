@@ -46,8 +46,12 @@ docker compose up -d --wait postgres
 - OpenAPI JSON: http://localhost:8080/v3/api-docs
 - Health: http://localhost:8080/actuator/health
 
-The app reads its database settings from `DB_URL`, `DB_USERNAME` and `DB_PASSWORD`. Locally they come
-from `.env`; anywhere else, set them as environment variables. If port 5432 or 8080 is already in use,
+The app reads its database settings from environment variables (locally from `.env`):
+- `DB_URL`: the JDBC URL.
+- `DB_MIGRATION_USERNAME` / `DB_MIGRATION_PASSWORD`: the schema owner. Only Flyway uses it, at startup.
+- `DB_USERNAME` / `DB_PASSWORD`: what the app's connection pool uses, a role with DML only
+  (`SELECT/INSERT` on transfers and ledger entries, plus `UPDATE` on accounts). Flyway's
+  `afterMigrate.sql` creates it and sets its grants on every start. If port 5432 or 8080 is already in use,
 change `DB_PORT` (and the port in `DB_URL`) or `APP_PORT` in `.env`. Both ports are bound to
 `127.0.0.1` only.
 

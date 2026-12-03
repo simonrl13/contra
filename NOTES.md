@@ -1218,3 +1218,91 @@ automated RDS snapshot that RDS removed on its own a few minutes later; the seco
    registry under `auths` makes Docker store the token in that file instead. The token lasts 12 hours,
    so the folder was deleted right after the push. The `amazon-ecr-credential-helper` is the cleaner
    long-term fix.</details>
+
+---
+
+## Stage 7c: the error contract, and secret-scanning hooks (2026-12-03)
+
+### What we built
+- **`instance` is back in every error body.** `common/ProblemDetailInstanceAdvice` sets it to the request
+  path on any ProblemDetail that doesn't set it itself.
+- **`ProblemDetailContractTest`** (6 tests, real HTTP on a random port): for 400 validation, 400 malformed
+  JSON, 400 missing header, 404 unknown account, 404 unknown route and 422 business rule, it checks the
+  status, `application/problem+json`, and the **exact set of field names**.
+- **Pre-commit hook** `.githooks/pre-commit`: gitleaks on the staged changes, failing closed if gitleaks
+  is missing. Turned on per clone with `git config core.hooksPath .githooks`.
+- **CI `secrets-scan` job**: gitleaks 8.30.1 (pinned by digest) over the full git history on every push
+  and pull request.
+
+### What happened to `instance` (confirmed, not guessed)
+The README said every error had `instance`; the AWS smoke test bodies didn't. To find the cause, the
+commit before the Dependabot bump (`b19fdb2`) was checked out in a temporary worktree with a throwaway
+test that printed two 404 bodies, and run twice, changing only the parent version:
+- Boot **4.1.3** (Spring Framework **7.0.11**): `{"detail":"…","instance":"/does-not-exist","status":404,…}`
+- Boot **4.2.0** (Spring Framework **7.1.0**): the same body **without** `instance`.
+
+So the 4.1 → 4.2 bump (Dependabot PR #2, merged 2026-11-25) caused it: Spring Framework 7.1 no longer
+fills in `instance` by default. (The exact changelog entry wasn't looked up.) The bump's other change,
+the Maven wrapper 3.10.1 → 3.10.2, is build tooling only. CI stayed green because no test asserted
+`instance`: the existing tests checked `status` and `title` with `jsonPath`, which ignores extra or
+missing fields.
+
+### Thought process
+**Where to set `instance`.**
+- *In each handler method*: every `@ExceptionHandler` and every inherited Spring MVC handler
+  (`handleExceptionInternal`) would need the request. Easy to forget one.
+- *`ResponseBodyAdvice`* (chosen): one class that sees every response body just before it's written,
+  including the ones built by `ResponseEntityExceptionHandler`. If the body is a `ProblemDetail` without
+  `instance`, set it. That's essentially what Spring 7.0 did itself.
+- Trade-off: a little "magic" outside the handler, so the class comment says exactly why it exists.
+
+**What the contract test compares.** `containsOnlyKeys(...)`, not `jsonPath("$.x").exists()`. A key-set
+comparison fails when a field appears, disappears or is renamed, which is exactly what a dependency
+bump does silently. It runs over real HTTP (random port, `java.net.http.HttpClient`) and parses with
+its own Jackson mapper, so it sees the bytes a client sees.
+
+**`type` stays out.** RFC 9457 says a missing `type` means `about:blank`, and Spring omits the default.
+The test pins its absence; adding `"type":"about:blank"` would be a deliberate contract change.
+
+**Hooks: there was nothing to reinstall.** The repository never had a hook setup (no `.githooks`, no
+pre-commit config, nothing in history, no `core.hooksPath`), so this is the first one. Choices:
+- *pre-commit framework or Husky*: popular, but adds Python or Node to a Java project.
+- *A plain `.githooks/` folder + `core.hooksPath`* (chosen): no extra tool besides gitleaks, readable.
+- *Git can't force hooks on a clone* (by design: running code from a repo on clone would be a security
+  hole). So the hook fails closed when it does run, the setup is one documented command, and CI scans
+  everything anyway. The CI job is the real guarantee; the hook just finds problems earlier.
+- `.gitattributes` pins LF for `.githooks/*`: with `core.autocrlf`, a Windows checkout would otherwise
+  write `#!/bin/sh\r` and the hook would fail to start.
+
+Verified: the hook refused a commit with gitleaks missing from PATH, allowed a clean commit, and blocked
+a staged fake AWS key (in a scratch repository). The CI command ran locally with the pinned digest
+(15 commits, no leaks), and actionlint 1.7.12 reported the workflow clean.
+
+### Spring Boot 4 vs 3.x (seen in this stage)
+| | Boot 3.x / Boot 4.1 (Spring 6.x / 7.0) | Boot 4.2 (Spring 7.1) |
+|---|---|---|
+| `ProblemDetail.instance` | filled in with the request path by default | left empty unless you set it (observed) |
+
+### What an interviewer would challenge
+- **"Why didn't CI catch the missing field?"** The tests asserted the fields they cared about, not the
+  shape. Lesson: API responses are a contract; test the whole shape at least once per error type.
+- **"Isn't a pre-commit hook easy to skip?"** Yes: `--no-verify`, or never running the setup command.
+  That's why the CI job exists. The hook is for fast feedback; CI is the gate.
+- **"Why pin the gitleaks image by digest?"** A tag can be moved to a different image; a digest can't.
+  For a security tool in CI, you want to know exactly what ran.
+
+### Practice questions
+1. How did you prove the Boot bump removed `instance`, rather than something else?
+   <details><summary>Answer</summary>Same commit (`b19fdb2`), same throwaway test, only the parent version
+   changed between two runs: 4.1.3 printed `instance`, 4.2.0 didn't. Everything else was identical, so
+   the version change is the cause. The test also printed the Spring Framework version: 7.0.11 vs 7.1.0.</details>
+2. Why a `ResponseBodyAdvice` and not a line in each exception handler?
+   <details><summary>Answer</summary>Errors come from two places: our own `@ExceptionHandler` methods and the
+   ones inherited from `ResponseEntityExceptionHandler` (validation, malformed JSON, unknown route…). The
+   advice sees every response body just before it's written, so one class covers all of them, and it
+   only fills `instance` when nothing else did.</details>
+3. A teammate clones the repo and commits without running `git config core.hooksPath .githooks`. What
+   protects you?
+   <details><summary>Answer</summary>The CI `secrets-scan` job runs gitleaks over the full history on every
+   push and pull request, so the leak is found before merge. It's still in git history at that point,
+   so the secret must be rotated, not just deleted.</details>

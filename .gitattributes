@@ -1,2 +1,4 @@
 /mvnw text eol=lf
 *.cmd text eol=crlf
+# Shell scripts must keep LF line endings on Windows checkouts, or sh fails on the \r.
+.githooks/* text eol=lf

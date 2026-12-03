@@ -28,3 +28,22 @@ jobs:
 
       - name: Build the Docker image
         run: docker build -t contra-api:ci .
+
+  # The backstop for the local pre-commit hook (.githooks/pre-commit): Git never installs hooks from a
+  # clone, so a clone without the hook still gets every commit scanned here before it can be merged.
+  secrets-scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # full history: a secret deleted in a later commit is still in git
+
+      # Same gitleaks version as the hook, pinned by digest. safe.directory: the repo is owned by the
+      # runner user, not by the container's user, and git refuses to read it otherwise.
+      - name: Scan the full git history for secrets
+        run: >
+          docker run --rm -v "$PWD:/repo"
+          -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/repo
+          ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+          git /repo --redact --no-banner

@@ -24,7 +24,7 @@ Each point is backed by a test in `src/test` or a real run:
 - **Least-privilege database user, append-only ledger.** Flyway migrates as the schema owner; the app
   connects as `contra_app`, which has no `UPDATE` or `DELETE` on transfers or ledger entries and can't
   change the schema. Tests check that each forbidden statement is refused by PostgreSQL.
-- **Tested on the real database.** 73 tests, run on every push via GitHub Actions. Every integration test
+- **Tested on the real database.** 79 tests, run on every push via GitHub Actions. Every integration test
   (full-stack and JPA slice) runs on real PostgreSQL 16 in Testcontainers, connected as the
   least-privilege `contra_app` role. Unit tests and web-slice tests don't touch a database.
 - **Container-ready.** Multi-stage Docker image running as a non-root user; `docker compose` brings up
@@ -42,8 +42,20 @@ app with Flyway disabled (see [docs/aws.md](docs/aws.md), "Known gaps").
 ## Requirements
 - JDK 21
 - Docker (for the local database and for the tests, which use Testcontainers)
+- [gitleaks](https://github.com/gitleaks/gitleaks) 8.x on `PATH`, for the pre-commit hook (Windows:
+  `winget install Gitleaks.Gitleaks`, macOS: `brew install gitleaks`)
 
 Maven itself is not needed: the project ships the Maven wrapper (`./mvnw`, or `mvnw.cmd` on Windows).
+
+## Git hooks (once per clone)
+Git never installs hooks from a clone by itself, so turn on the repository's hooks right after cloning:
+```bash
+git config core.hooksPath .githooks
+```
+`.githooks/pre-commit` scans the staged changes with `gitleaks git --pre-commit --staged` and refuses the
+commit if it finds a secret, or if gitleaks isn't installed (it fails closed instead of skipping the
+scan). Don't bypass it with `--no-verify`. If a clone runs without the hook anyway, CI still scans the
+full git history with the same gitleaks version on every push and pull request (`secrets-scan` job).
 
 ## Run locally
 First `cp .env.example .env` and set your own `DB_MIGRATION_PASSWORD` and `DB_PASSWORD` (letters and
@@ -94,7 +106,7 @@ curl localhost:8080/accounts/b8bde457-b621-451c-b302-0ebe4c87704e
 ```
 Errors are `application/problem+json`, with every invalid field listed:
 ```json
-{"detail":"Request validation failed","status":400,"title":"Bad Request",
+{"detail":"Request validation failed","instance":"/accounts","status":400,"title":"Bad Request",
  "errors":{"initialDeposit":"must be greater than or equal to 0","ownerName":"must not be blank"}}
 ```
 Move money (same currency only). The response is the transfer, and both accounts get a ledger entry.
@@ -111,7 +123,7 @@ A transfer that breaks a business rule is a 422 with a machine-readable `reason`
 (`AMOUNT_NOT_POSITIVE`, `SAME_ACCOUNT`, `CURRENCY_MISMATCH`, `INSUFFICIENT_FUNDS`,
 `IDEMPOTENCY_KEY_REUSED`):
 ```json
-{"detail":"Insufficient funds in the source account","status":422,
+{"detail":"Insufficient funds in the source account","instance":"/transfers","status":422,
  "title":"Unprocessable Content","reason":"INSUFFICIENT_FUNDS"}
 ```
 
@@ -127,14 +139,15 @@ A transfer that breaks a business rule is a 422 with a machine-readable `reason`
 ./mvnw verify
 ```
 The tests start a throwaway PostgreSQL 16 container, so Docker must be running. No `.env` is needed.
-73 tests: unit tests and `@WebMvcTest` slices (no database), and `@DataJpaTest` slices, full-stack HTTP
+79 tests: unit tests and `@WebMvcTest` slices (no database), and `@DataJpaTest` slices, full-stack HTTP
 tests and concurrency tests (200 transfers on 16 threads, races on one `Idempotency-Key`) against real
 PostgreSQL. The database tests connect as the least-privilege `contra_app` role, the way the app does;
 Flyway uses the container's superuser as the schema owner. `DatabasePrivilegesTest` checks that the role
 can't change the schema, read the migration history, or update or delete transfers and ledger entries.
 
 CI (GitHub Actions, `.github/workflows/ci.yml`) runs `./mvnw verify` and builds the Docker image on every
-push to `main` and every pull request. Dependabot opens weekly update PRs for Maven, GitHub Actions and
+push to `main` and every pull request, and a separate `secrets-scan` job runs gitleaks over the full git
+history. Dependabot opens weekly update PRs for Maven, GitHub Actions and
 the Docker base images.
 
 Known build noise: Maven warns `Could not transfer metadata ... HTTP Status: 401` for two Redgate/Flyway
@@ -177,8 +190,10 @@ The reasoning behind each one (options, trade-offs, interview angles) is in [NOT
   `src/main/resources/db/migration`, run as the schema owner. After each migrate, the `afterMigrate.sql`
   callback creates the app's role if needed and resets its grants.
 - **Errors as ProblemDetail (RFC 9457).** Every error response is `application/problem+json` with
-  `title`, `status` and `detail`. `type` is left out because it's the default `about:blank`. Business
-  rule errors add a `reason`; validation errors add an `errors` map of field (or header/parameter) → message.
+  `title`, `status`, `detail` and `instance` (the request path). `type` is left out because it's the
+  default `about:blank`. Business rule errors add a `reason`; validation errors add an `errors` map of
+  field (or header/parameter) → message. `ProblemDetailContractTest` checks the exact set of fields over
+  real HTTP, because a Spring upgrade once dropped `instance` without any test noticing.
 - **Config only from the environment.** No secrets in files that are committed or baked into the
   image (`.env` is in both `.gitignore` and `.dockerignore`). A missing `DB_*` variable stops startup
   with a one-line message naming it. In AWS, ECS injects the database credentials from Secrets Manager.

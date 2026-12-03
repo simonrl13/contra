@@ -1,0 +1,17 @@
+#!/bin/sh
+# Pre-commit hook: scan the staged changes for secrets with gitleaks before every commit.
+# Installed per clone with:  git config core.hooksPath .githooks   (see README, "Git hooks")
+#
+# Fails closed: if gitleaks isn't installed, the commit is refused rather than going through unscanned.
+# GitHub Actions also runs gitleaks over the whole history on every push and pull request, so a clone
+# without this hook is still caught there, just later.
+
+if ! command -v gitleaks >/dev/null 2>&1; then
+    echo "pre-commit: gitleaks not found on PATH, so this commit can't be scanned for secrets." >&2
+    echo "  Install it (Windows: winget install Gitleaks.Gitleaks, macOS: brew install gitleaks)," >&2
+    echo "  open a new terminal, and commit again. Never bypass this hook with --no-verify." >&2
+    exit 1
+fi
+
+# --staged: only what is about to be committed. --redact: never print a found secret in full.
+exec gitleaks git --pre-commit --staged --redact --no-banner .

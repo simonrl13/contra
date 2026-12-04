@@ -1,11 +1,14 @@
 # Weekly pull requests for outdated dependencies. Spring Boot's parent manages most Maven versions,
 # so a parent bump is the main Maven update. Grouped to keep the PR count low.
+# cooldown: a release is proposed only once it is at least 14 days old (supply-chain buffer).
 version: 2
 updates:
   - package-ecosystem: maven
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 14
     groups:
       maven:
         patterns: ["*"]
@@ -14,11 +17,15 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 14
 
   - package-ecosystem: docker
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 14
     # Project targets Java 21 (LTS): only propose 21.x updates of the Temurin base images, never a new major.
     ignore:
       - dependency-name: eclipse-temurin
